@@ -1,0 +1,21 @@
+# Like job.sub, but with the full CHTC Gurobi license (for models over the pip size limit).
+# One job per line of $(PARAMS): "<name>, <week>, <run_experiment args>"
+#   condor_submit job_gurobi.sub PARAMS=params/<batch>.txt BATCH=<batch>
+universe        = container
+container_image = file:///staging/p/prbrahmbhatt/focapo.sif
+requirements    = (HasCHTCStaging == true) && (HasCHTCSoftware == true)
+concurrency_limits = GUROBI:$(LICS:1)
+environment     = "FOCAPO_GUROBI_LIC=1"
+executable      = run_job.sh
+arguments       = $(name) $(week) $(args)
+transfer_input_files    = bundle.tar.gz, models/$(week).tar.gz
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_output_remaps  = "$(name).tar.gz = results/$(BATCH)/$(name).tar.gz"
+request_cpus    = $(CPUS:2)
+request_memory  = $(MEM:4GB)
+request_disk    = 3GB
+log    = logs/$(BATCH)/$(name).log
+output = logs/$(BATCH)/$(name).out
+error  = logs/$(BATCH)/$(name).err
+queue name, week, args from $(PARAMS)
