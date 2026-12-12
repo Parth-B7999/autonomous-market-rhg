@@ -23,19 +23,20 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 from data import load_hourly, load_rt5, annual_peaks          # noqa: E402
-from features import rt_rows, ren_rt_rows, da_features, K_RT, M_REN  # noqa: E402
-from train import Model, MODEL_DIR, train_week, _pos         # noqa: E402
+from features import K_RT, M_REN                             # noqa: E402
+from train import Model, MODEL_DIRS, Builders, train_week, _pos  # noqa: E402
 
 STEPS_PER_DAY = 288
 
 
 class XGBForecaster:
-    def __init__(self, start_date: str, n_days: int, model_dir: Path | None = None):
+    def __init__(self, start_date: str, n_days: int, model_dir: Path | None = None, fs: str = 'v1'):
         W = pd.Timestamp(start_date)
-        mdir = Path(model_dir) if model_dir else MODEL_DIR / start_date
+        B = Builders(fs)
+        mdir = Path(model_dir) if model_dir else MODEL_DIRS[fs] / start_date
         if not (mdir / 'rt.json').exists():
-            print(f'  forecaster: no models for {start_date}, training (data before {start_date}) …')
-            train_week(start_date, n_days)
+            print(f'  forecaster: no {fs} models for {start_date}, training (data before {start_date}) …')
+            train_week(start_date, n_days, fs)
         M = {k: Model.load(mdir / f'{k}.json')
              for k in ('da', 'solar', 'wind', 'rt', 'solar_rt', 'wind_rt')}
         self.bank = dict(np.load(mdir / 'residuals.npz'))
@@ -44,7 +45,7 @@ class XGBForecaster:
         self.solar_peak, self.wind_peak = annual_peaks(W.year)
 
         # day-ahead forecasts (price, solar MW, wind MW) for every hour
-        X = da_features(h).loc[W:W + pd.Timedelta(hours=self.n_hours - 1)]
+        X = B.da(h).loc[W:W + pd.Timedelta(hours=self.n_hours - 1)]
         self.da = {}
         for c in ('da', 'solar', 'wind'):
             p = M[c].predict(X)
@@ -53,7 +54,7 @@ class XGBForecaster:
         # RT price: anchors a = -1 .. n_steps-2 (relative), horizons 1..K_RT
         p0 = _pos(rt5.index, W)
         anchors = p0 + np.arange(-1, self.n_steps - 1)
-        Xr, _ = rt_rows(rt5, h['da'], anchors, np.arange(1, K_RT + 1))
+        Xr, _ = B.rt(rt5, h, anchors, np.arange(1, K_RT + 1))
         self.rt_price = M["rt"].predict(Xr).reshape(len(anchors), K_RT)
 
         # RT renewables (hourly MW): anchors j = -1 .. n_hours-2, horizons 1..M_REN
@@ -62,7 +63,7 @@ class XGBForecaster:
             s = h[c]
             q0 = _pos(s.index, W)
             an = q0 + np.arange(-1, self.n_hours - 1)
-            Xs, _ = ren_rt_rows(s, an, np.arange(1, M_REN + 1))
+            Xs, _ = B.ren(s, an, np.arange(1, M_REN + 1))
             self.ren_rt[c] = np.maximum(M[f'{c}_rt'].predict(Xs), 0.0).reshape(len(an), M_REN)
 
     # ── helpers ───────────────────────────────────────────────────────────────

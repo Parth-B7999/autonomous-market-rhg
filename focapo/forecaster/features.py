@@ -75,3 +75,79 @@ def ren_rt_rows(s: pd.Series, anchors: np.ndarray, ms: np.ndarray):
     X = pd.DataFrame({'v0': v[A], 'v1': v[A - 1], 'v_l24': v[np.maximum(T - 24, 0)],
                       'hour': t_ts.hour, 'month': t_ts.month, 'm': M})
     return X[REN_RT_FEATURES], T
+
+
+# ── v2: adds forecasts known at bid time (see data.load_exog) ──────────────────
+# Day-ahead: PJM day-ahead demand forecast and weather issued >= 48 h before the
+# hour (before the 11:00 bid deadline of day d-1); fuel mix 48 h earlier.
+# Real-time: weather issued >= 24 h before the hour; last metered hour of
+# wind/solar/load (same information assumption as the RT renewable model).
+DA_FEATURES_V2 = DA_FEATURES + [
+    'da_l48', 'da_l72', 'da_prevday_max', 'da_prevday_min',
+    'load_fcst', 'load_fcst_dmax', 'load_fcst_vs_l168',
+    'ws_d2', 'ws3_d2', 'sw_d2', 'cloud_d2', 'temp_d2', 'temp_dmax_d2', 'cdd', 'hdd',
+    'gas_l48', 'coal_l48', 'nuclear_l48', 'gen_l48']
+RT_FEATURES_V2 = RT_FEATURES + [
+    'p6', 'p12', 'p24', 'p_std12', 'spread', 'da_next',
+    'load_fcst_t', 'ws_t', 'ws3_t', 'sw_t', 'temp_t', 'wind_last', 'solar_last', 'load_last']
+REN_RT_FEATURES_V2 = REN_RT_FEATURES + ['ws_t', 'ws3_t', 'sw_t', 'cloud_t']
+
+
+def da_features_v2(h: pd.DataFrame, ex: pd.DataFrame, fu: pd.DataFrame) -> pd.DataFrame:
+    X = da_features(h).copy()
+    X['da_l48'] = h['da'].shift(48)
+    X['da_l72'] = h['da'].shift(72)
+    day = h['da'].resample('D')
+    dn = h.index.normalize()
+    X['da_prevday_max'] = day.max().shift(1).reindex(dn).to_numpy()
+    X['da_prevday_min'] = day.min().shift(1).reindex(dn).to_numpy()
+    e = ex.reindex(h.index)
+    X['load_fcst'] = e['load_fcst']
+    X['load_fcst_dmax'] = e['load_fcst'].groupby(dn).transform('max').to_numpy()
+    X['load_fcst_vs_l168'] = e['load_fcst'] - h['load'].shift(168)
+    for c in ('ws', 'ws3', 'sw', 'cloud', 'temp'):
+        X[f'{c}_d2'] = e[f'{c}_d2']
+    X['temp_dmax_d2'] = e['temp_d2'].groupby(dn).transform('max').to_numpy()
+    X['cdd'] = (e['temp_d2'] - 18.0).clip(lower=0.0)
+    X['hdd'] = (18.0 - e['temp_d2']).clip(lower=0.0)
+    f = fu.reindex(h.index)
+    for c, n in (('gas', 'gas_l48'), ('coal', 'coal_l48'), ('nuclear', 'nuclear_l48'), ('gen_total', 'gen_l48')):
+        X[n] = f[c].shift(48)
+    return X[DA_FEATURES_V2]
+
+
+def _at(series: pd.Series, ts: pd.DatetimeIndex) -> np.ndarray:
+    return series.reindex(ts).to_numpy(dtype=float)
+
+
+def rt_rows_v2(rt5: pd.Series, h: pd.DataFrame, ex: pd.DataFrame,
+               anchors: np.ndarray, ks: np.ndarray):
+    X, T = rt_rows(rt5, h['da'], anchors, ks)
+    X = X.copy()
+    v = rt5.to_numpy()
+    idx = rt5.index
+    A = np.repeat(anchors, len(ks))
+    for lag in (6, 12, 24):
+        X[f'p{lag}'] = v[np.maximum(A - lag + 1, 0)]
+    win = np.lib.stride_tricks.sliding_window_view(np.concatenate([np.full(11, v[0]), v]), 12)
+    X['p_std12'] = win[A].std(axis=1)
+    a_ts = idx[A].floor('h')
+    t_ts = idx[np.minimum(T, len(idx) - 1)].floor('h')
+    X['spread'] = X['p1'].to_numpy() - _at(h['da'], a_ts)
+    X['da_next'] = _at(h['da'], t_ts + pd.Timedelta(hours=1))
+    X['load_fcst_t'] = _at(ex['load_fcst'], t_ts)
+    for c in ('ws', 'ws3', 'sw', 'temp'):
+        X[f'{c}_t'] = _at(ex[f'{c}_d1'], t_ts)
+    last = a_ts - pd.Timedelta(hours=1)
+    for c in ('wind', 'solar', 'load'):
+        X[f'{c}_last'] = _at(h[c], last)
+    return X[RT_FEATURES_V2], T
+
+
+def ren_rt_rows_v2(s: pd.Series, ex: pd.DataFrame, anchors: np.ndarray, ms: np.ndarray):
+    X, T = ren_rt_rows(s, anchors, ms)
+    X = X.copy()
+    t_ts = s.index[np.minimum(T, len(s.index) - 1)]
+    for c in ('ws', 'ws3', 'sw', 'cloud'):
+        X[f'{c}_t'] = _at(ex[f'{c}_d1'], t_ts)
+    return X[REN_RT_FEATURES_V2], T

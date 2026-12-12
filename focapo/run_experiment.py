@@ -62,9 +62,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument('--seed', type=int, default=P.SEED)
     ap.add_argument('--noise-scale', type=float, default=1.0,
                     help='multiplies all forecast noise std devs (0 = perfect forecast)')
-    ap.add_argument('--forecaster', choices=['noise', 'xgb'], default='noise',
+    ap.add_argument('--forecaster', choices=['noise', 'xgb', 'xgb2'], default='noise',
                     help="noise = truth + Gaussian noise (paper); xgb = trained XGBoost "
-                         "forecaster using only data before the week (forecaster/)")
+                         "forecaster using only data before the week (forecaster/); xgb2 = xgb "
+                         "plus PJM day-ahead demand forecast, weather forecasts and fuel mix")
     ap.add_argument('--scenarios', type=int, default=0,
                     help='>0: stochastic DAM/RTM over S forecast-error scenarios (needs --forecaster xgb)')
     ap.add_argument('--stoch-h2', choices=['each', 'expected'], default='each',
@@ -111,7 +112,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         tag = '' if args.agents == 'all' else '_S' + ''.join(map(str, args.agent_idx))
         fx = 'paper' if not args.fix_set else '-'.join(args.fix_set)
         cm = f'_commit-{args.commit_mode}' if args.scenario == 'gne' else ''
-        cm += '_xgb' if args.forecaster == 'xgb' else ''
+        cm += f'_{args.forecaster}' if args.forecaster != 'noise' else ''
         cm += f'_S{args.scenarios}' if args.scenarios else ''
         cm += '_h2exp' if args.scenarios and args.stoch_h2 == 'expected' else ''
         args.out = str(ROOT / 'results' /

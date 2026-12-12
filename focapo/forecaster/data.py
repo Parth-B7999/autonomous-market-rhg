@@ -68,3 +68,47 @@ def annual_peaks(year: int) -> tuple[float, float]:
     solar = gen[gen.fuel_type == 'Solar'].groupby('ts')['mw'].sum()
     wind = gen[gen.fuel_type == 'Wind'].groupby('ts')['mw'].sum()
     return float(solar.max()), float(wind.max())
+
+
+# ── v2 exogenous inputs (key-free sources, see focapo/tools/get_external_data.py) ──
+def _ept_hourly(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.sort_index()
+    df = df[~df.index.duplicated(keep='first')]
+    full = pd.date_range(df.index.min(), df.index.max(), freq='h')
+    return df.reindex(full).interpolate(limit=6)
+
+
+@lru_cache(maxsize=1)
+def load_fuels(years=YEARS) -> pd.DataFrame:
+    """PJM generation by fuel [MW], hourly: gas, coal, nuclear, total."""
+    gen = _read('gen_by_fuel', years, ['fuel_type', 'mw'])
+    p = gen.pivot_table(index='ts', columns='fuel_type', values='mw', aggfunc='sum')
+    out = pd.DataFrame({'gas': p.get('Gas'), 'coal': p.get('Coal'), 'nuclear': p.get('Nuclear'),
+                        'gen_total': p.sum(axis=1)})
+    return _ept_hourly(out.astype(float))
+
+
+@lru_cache(maxsize=1)
+def load_exog() -> pd.DataFrame:
+    """Hourly (EPT hour-beginning) forecasts known before the target hour:
+    load_fcst  PJM day-ahead demand forecast [MW] (EIA-930)
+    weather    fleet-average Open-Meteo forecasts issued >= 48 h (*_d2, day-ahead
+               models) or >= 24 h (*_d1, real-time models) before the hour:
+               ws (wind sites, m/s at 100 m), ws3 (cube), sw (solar sites, W/m2),
+               cloud (solar sites, %), temp (load cities, C)."""
+    e = pd.read_csv(data_dir() / 'eia930_pjm_2024_2025.csv')
+    e.index = pd.to_datetime(e['local_end'], format=FMT) - pd.Timedelta(hours=1)
+    out = pd.DataFrame({'load_fcst': e['demand_fcst_da'].astype(float)})
+    w = pd.read_csv(data_dir() / 'openmeteo_prevday1_2024_2025.csv')
+    w['ts'] = pd.to_datetime(w['time_ept'])
+    w = w.drop_duplicates(['site', 'ts'])
+    for k in (1, 2):
+        ws = w[w.role == 'wind'].assign(v=lambda d: d[f'wind_speed_100m_d{k}'] / 3.6)  # km/h -> m/s
+        g = ws.groupby('ts')['v']
+        out[f'ws_d{k}'] = g.mean()
+        out[f'ws3_d{k}'] = ws.assign(c=ws.v.clip(upper=13.0) ** 3).groupby('ts')['c'].mean()
+        sol = w[w.role == 'solar']
+        out[f'sw_d{k}'] = sol.groupby('ts')[f'shortwave_radiation_d{k}'].mean()
+        out[f'cloud_d{k}'] = sol.groupby('ts')[f'cloud_cover_d{k}'].mean()
+        out[f'temp_d{k}'] = w[w.role == 'load'].groupby('ts')[f'temperature_2m_d{k}'].mean()
+    return _ept_hourly(out)

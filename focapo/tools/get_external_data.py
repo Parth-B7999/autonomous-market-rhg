@@ -2,12 +2,15 @@
 get_external_data.py — download the public, key-free data used as extra forecaster inputs.
 
     python focapo/tools/get_external_data.py            # from the repo root
+    python focapo/tools/get_external_data.py weather    # weather only
 
 1. EIA-930 (eia.gov grid monitor, six-month balance files), PJM rows only:
    PJM's day-ahead demand forecast, demand, interchange, generation by fuel.
    -> data/raw/eia930_pjm_2024_2025.csv
 2. Open-Meteo "previous runs" archive: weather forecasts as issued one day
-   earlier (lead >= 24 h, so usable for day-ahead bids), hourly, at 16 PJM sites
+   (_d1, lead >= 24 h: real-time models) and two days (_d2, lead >= 48 h: made
+   before the 11:00 day-ahead bid deadline for every hour of the next day)
+   earlier, hourly, at 16 PJM sites
    (wind farms, solar farms, large load centres), 2024-02-16 .. 2025-12-31.
    -> data/raw/openmeteo_prevday1_2024_2025.csv
 PJM Data Miner itself refuses requests from outside the US (HTTP 403), hence these.
@@ -77,25 +80,27 @@ def eia930() -> Path:
 
 
 def openmeteo() -> Path:
-    var = ','.join(f'{v}_previous_day1' for v in OM_VARS)
+    var = ','.join(f'{v}_previous_day{k}' for k in (1, 2) for v in OM_VARS)
     rows = []
     for name, (la, lo, role) in SITES.items():
         print('Open-Meteo', name)
         url = (f'https://previous-runs-api.open-meteo.com/v1/forecast?latitude={la}&longitude={lo}'
                f'&start_date=2024-02-16&end_date=2025-12-31&hourly={var}&timezone=America/New_York')
         h = json.loads(_get(url, 180))['hourly']
-        rows += [[name, role, t] + [h[f'{v}_previous_day1'][i] for v in OM_VARS]
+        rows += [[name, role, t] + [h[f'{v}_previous_day{k}'][i] for k in (1, 2) for v in OM_VARS]
                  for i, t in enumerate(h['time'])]
         time.sleep(2)
     out = RAW / 'openmeteo_prevday1_2024_2025.csv'
     with open(out, 'w', newline='') as f:
         w = csv.writer(f)
-        w.writerow(['site', 'role', 'time_ept', *OM_VARS])
+        w.writerow(['site', 'role', 'time_ept', *(f'{v}_d{k}' for k in (1, 2) for v in OM_VARS)])
         w.writerows(rows)
     return out
 
 
 if __name__ == '__main__':
     RAW.mkdir(parents=True, exist_ok=True)
-    print('wrote', eia930())
+    import sys
+    if 'weather' not in sys.argv[1:]:
+        print('wrote', eia930())
     print('wrote', openmeteo())
