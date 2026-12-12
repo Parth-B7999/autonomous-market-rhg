@@ -56,7 +56,7 @@ class SimOptions:
     rt_rule_b_per_step: bool = False  # B3: individual RTM, per-step increment binary
     exec_floor: bool = False          # B4: enforce aggregate L_min at execution (gne/central)
     commit_shadow: bool = True        # with commit_mode='admm', also log the central u
-    forecaster: str = 'noise'         # 'noise' (paper: truth + Gaussian noise) | 'xgb' (trained, honest) | 'xgb2' (+ demand/weather forecasts)
+    forecaster: str = 'noise'         # 'noise' (paper: truth + Gaussian noise) | 'xgb' (trained, honest) | 'xgb2' (v2 day-ahead + v1 real-time models)
     scenarios: int = 0                # >0: stochastic DAM/RTM with S forecast-error scenarios (needs xgb)
 
 
@@ -244,7 +244,8 @@ def _run(
         if _focapo not in sys.path:
             sys.path.insert(0, _focapo)
         from forecaster.provider import XGBForecaster
-        fcp = XGBForecaster(start_date, n_days, fs='v2' if opts.forecaster == 'xgb2' else 'v1')
+        fcp = (XGBForecaster(start_date, n_days, fs='v2', fs_rt='v1') if opts.forecaster == 'xgb2'
+               else XGBForecaster(start_date, n_days))
     S = int(opts.scenarios)
     if S > 0:
         if fcp is None:

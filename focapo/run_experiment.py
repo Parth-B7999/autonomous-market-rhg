@@ -64,8 +64,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                     help='multiplies all forecast noise std devs (0 = perfect forecast)')
     ap.add_argument('--forecaster', choices=['noise', 'xgb', 'xgb2'], default='noise',
                     help="noise = truth + Gaussian noise (paper); xgb = trained XGBoost "
-                         "forecaster using only data before the week (forecaster/); xgb2 = xgb "
-                         "plus PJM day-ahead demand forecast, weather forecasts and fuel mix")
+                         "forecaster using only data before the week (forecaster/); xgb2 = day-ahead "
+                         "models with PJM demand forecast, weather forecasts and fuel mix (v2), "
+                         "real-time models as xgb")
     ap.add_argument('--scenarios', type=int, default=0,
                     help='>0: stochastic DAM/RTM over S forecast-error scenarios (needs --forecaster xgb)')
     ap.add_argument('--stoch-h2', choices=['each', 'expected'], default='each',

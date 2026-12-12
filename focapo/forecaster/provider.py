@@ -6,6 +6,10 @@ rt_forecast) but with real forecasts trained on data before the test week
 (forecaster/train.py).  Point forecasts are deterministic (no random draws);
 `scenarios_*` sample past out-of-sample errors for stochastic optimisation.
 
+--forecaster xgb2 = day-ahead models of feature set v2 (+ PJM demand forecast,
+weather forecasts, fuel mix) and real-time models of v1 (v2 did not improve
+real-time price accuracy).
+
 Information timing in the simulation (step = 5 min, relative to week start):
   DAM for day d   : forecast of day d issued before it (features lagged >= 24 h)
   RTM at step t   : last realised RT price = step t-1; last metered hour = hour(t)-1
@@ -30,16 +34,23 @@ STEPS_PER_DAY = 288
 
 
 class XGBForecaster:
-    def __init__(self, start_date: str, n_days: int, model_dir: Path | None = None, fs: str = 'v1'):
+    def __init__(self, start_date: str, n_days: int, model_dir: Path | None = None,
+                 fs: str = 'v1', fs_rt: str | None = None):
+        """fs: feature set of the day-ahead models; fs_rt: of the real-time models
+        (default: same as fs)."""
         W = pd.Timestamp(start_date)
-        B = Builders(fs)
+        fs_rt = fs_rt or fs
+        B, Br = Builders(fs), Builders(fs_rt)
         mdir = Path(model_dir) if model_dir else MODEL_DIRS[fs] / start_date
-        if not (mdir / 'rt.json').exists():
-            print(f'  forecaster: no {fs} models for {start_date}, training (data before {start_date}) …')
-            train_week(start_date, n_days, fs)
-        M = {k: Model.load(mdir / f'{k}.json')
-             for k in ('da', 'solar', 'wind', 'rt', 'solar_rt', 'wind_rt')}
-        self.bank = dict(np.load(mdir / 'residuals.npz'))
+        rdir = mdir if (model_dir or fs_rt == fs) else MODEL_DIRS[fs_rt] / start_date
+        for d, f in {(mdir, fs), (rdir, fs_rt)}:
+            if not (d / 'rt.json').exists():
+                print(f'  forecaster: no {f} models for {start_date}, training (data before {start_date}) …')
+                train_week(start_date, n_days, f)
+        M = {k: Model.load(mdir / f'{k}.json') for k in ('da', 'solar', 'wind')}
+        M.update({k: Model.load(rdir / f'{k}.json') for k in ('rt', 'solar_rt', 'wind_rt')})
+        bd, br = dict(np.load(mdir / 'residuals.npz')), dict(np.load(rdir / 'residuals.npz'))
+        self.bank = {k: (bd[k] if k.endswith('_da') else br[k]) for k in bd}
         h, rt5 = load_hourly(), load_rt5()
         self.n_days, self.n_steps, self.n_hours = n_days, n_days * STEPS_PER_DAY, n_days * 24
         self.solar_peak, self.wind_peak = annual_peaks(W.year)
@@ -54,7 +65,7 @@ class XGBForecaster:
         # RT price: anchors a = -1 .. n_steps-2 (relative), horizons 1..K_RT
         p0 = _pos(rt5.index, W)
         anchors = p0 + np.arange(-1, self.n_steps - 1)
-        Xr, _ = B.rt(rt5, h, anchors, np.arange(1, K_RT + 1))
+        Xr, _ = Br.rt(rt5, h, anchors, np.arange(1, K_RT + 1))
         self.rt_price = M["rt"].predict(Xr).reshape(len(anchors), K_RT)
 
         # RT renewables (hourly MW): anchors j = -1 .. n_hours-2, horizons 1..M_REN
@@ -63,7 +74,7 @@ class XGBForecaster:
             s = h[c]
             q0 = _pos(s.index, W)
             an = q0 + np.arange(-1, self.n_hours - 1)
-            Xs, _ = B.ren(s, an, np.arange(1, M_REN + 1))
+            Xs, _ = Br.ren(s, an, np.arange(1, M_REN + 1))
             self.ren_rt[c] = np.maximum(M[f'{c}_rt'].predict(Xs), 0.0).reshape(len(an), M_REN)
 
     # ── helpers ───────────────────────────────────────────────────────────────
