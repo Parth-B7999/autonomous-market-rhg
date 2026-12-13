@@ -53,6 +53,12 @@ class XGBForecaster:
         self.bank = {k: (bd[k] if k.endswith('_da') else br[k]) for k in bd}
         h, rt5 = load_hourly(), load_rt5()
         self.n_days, self.n_steps, self.n_hours = n_days, n_days * STEPS_PER_DAY, n_days * 24
+        # bank days are [W - VAL_DAYS, W): actual hourly RT price minus the DA price
+        # forecast on those days = da_da error + (RT - DA actual)  (for --stoch-mode da2)
+        nb = self.bank['da_da'].shape[0]
+        win = h.loc[W - pd.Timedelta(days=nb):W - pd.Timedelta(hours=1)]
+        assert len(win) == nb * 24, (len(win), nb)
+        self.bank['rt_da'] = self.bank['da_da'] + (win['rt'] - win['da']).to_numpy().reshape(nb, 24)
         self.solar_peak, self.wind_peak = annual_peaks(W.year)
 
         # day-ahead forecasts (price, solar MW, wind MW) for every hour
@@ -123,6 +129,22 @@ class XGBForecaster:
                 mw = np.maximum(self.da[c][d][None, :] + self.bank[f'{c}_da'][days], 0.0)
                 ren[:, i] = self._scale(mw, ag.renewable_type, ag.renewable_cap_kw)
         return {'da_price': price, 'ren': ren, 'prob': np.full(S, 1.0 / S)}
+
+    def dam_scenarios_2stage(self, d: int, agents, S: int, rng: np.random.Generator) -> dict:
+        """S day-ahead scenarios for the two-stage DA plan (--stoch-mode da2): hourly RT
+        price = DA price point forecast (as the deterministic DA model) + (actual RT -
+        DA forecast) of a drawn past day; solar/wind = DA forecast + that day's errors.
+        Returns rt_price (S,24), ren (S,N,24), prob (S,)."""
+        base = self.dam(d, agents)
+        days = rng.integers(0, self.bank['rt_da'].shape[0], S)
+        price = base['da_price'][None, :] + self.bank['rt_da'][days]
+        ren = np.zeros((S, len(agents), 24))
+        for i, ag in enumerate(agents):
+            if ag.renewable_cap_kw > 0.0 and ag.renewable_type is not None:
+                c = 'solar' if ag.renewable_type == 'pv' else 'wind'
+                mw = np.maximum(self.da[c][d][None, :] + self.bank[f'{c}_da'][days], 0.0)
+                ren[:, i] = self._scale(mw, ag.renewable_type, ag.renewable_cap_kw)
+        return {'rt_price': price, 'ren': ren, 'prob': np.full(S, 1.0 / S)}
 
     def rt_scenarios(self, d: int, t_start: int, t_info: int, H: int, agents,
                      S: int, rng: np.random.Generator) -> dict:

@@ -51,6 +51,9 @@ def sim_options(args) -> 'simulation_sc.SimOptions':
         exec_floor='b4' in fixes,
         forecaster=args.forecaster,
         scenarios=args.scenarios,
+        stoch_mode=args.stoch_mode,
+        stoch_h2=args.stoch_h2,
+        rho_da2=args.rho_da2,
     )
 
 
@@ -69,6 +72,12 @@ def parse_args(argv=None) -> argparse.Namespace:
                          "real-time models as xgb")
     ap.add_argument('--scenarios', type=int, default=0,
                     help='>0: stochastic DAM/RTM over S forecast-error scenarios (needs --forecaster xgb)')
+    ap.add_argument('--stoch-mode', choices=['both', 'da2'], default='both',
+                    help="both = scenario DAM and scenario RTM (stochastic.py); da2 = two-stage "
+                         "DA plan with RT recourse at RT price (paper rules), deterministic RT "
+                         "(stochastic_da.py)")
+    ap.add_argument('--rho-da2', type=float, default=0.01,
+                    help='ADMM penalty of the two-stage DA (--stoch-mode da2)')
     ap.add_argument('--stoch-h2', choices=['each', 'expected'], default='each',
                     help='stochastic DAM H2 floor: in every scenario (each) or on expectation')
     ap.add_argument('--commit-mode', choices=['central', 'admm'], default='central',
@@ -115,6 +124,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         cm = f'_commit-{args.commit_mode}' if args.scenario == 'gne' else ''
         cm += f'_{args.forecaster}' if args.forecaster != 'noise' else ''
         cm += f'_S{args.scenarios}' if args.scenarios else ''
+        cm += '_da2' if args.scenarios and args.stoch_mode == 'da2' else ''
         cm += '_h2exp' if args.scenarios and args.stoch_h2 == 'expected' else ''
         args.out = str(ROOT / 'results' /
                        f'{args.scenario}_{fx}{cm}_{args.start_date}_s{args.seed}{tag}')

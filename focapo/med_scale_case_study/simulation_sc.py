@@ -37,6 +37,7 @@ from miqp_admm import (solve_gne, solve_individual,                        # noq
                         commit_u_gne, commit_u_individual, commit_u_gne_admm)
 from central import solve_central                                          # noqa
 from stochastic import solve_gne_stoch, solve_individual_stoch             # noqa
+from stochastic_da import solve_gne_2stage, solve_individual_2stage        # noqa
 
 
 # Real-time H2 tracking safety margin.  The RTM controller tracks the DAM
@@ -58,6 +59,11 @@ class SimOptions:
     commit_shadow: bool = True        # with commit_mode='admm', also log the central u
     forecaster: str = 'noise'         # 'noise' (paper: truth + Gaussian noise) | 'xgb' (trained, honest) | 'xgb2' (v2 day-ahead + v1 real-time models)
     scenarios: int = 0                # >0: stochastic DAM/RTM with S forecast-error scenarios (needs xgb)
+    stoch_mode: str = 'both'          # 'both': scenario DAM + scenario RTM (stochastic.py);
+                                      # 'da2': two-stage DA (RT recourse at RT price), deterministic RT
+    stoch_h2: str = 'each'            # da2: daily H2 floor in every scenario | 'expected'
+    rho_da2: float = 0.01             # da2 DA ADMM penalty (the RT tracking penalty makes the bid
+                                      # objective curved; rho_da = 1e-4 cannot move the bids)
 
 
 # ── Result container (same shape as original simulation.py SimResults) ─────────
@@ -277,7 +283,20 @@ def _run(
         dam_fc      = fcp.dam(d, agents) if fcp else dam_forecast(week, d, agents, rng)
         bat_soc_dam = np.array([ag.bat_soc_kwh for ag in agents])
 
-        if S:
+        if S and opts.stoch_mode == 'da2':
+            sc = fcp.dam_scenarios_2stage(d, agents, S, srng)
+            g_s = sc['ren'].transpose(1, 0, 2)          # (N,S,24)
+            if scenario == 'gne':
+                dam_res = solve_gne_2stage(
+                    agents, sc['rt_price'], g_s, sc['prob'], H_DA, DT_DA, bat_soc_dam,
+                    opts.rho_da2, 2000, tol_da, l_min, l_max, opts.stoch_h2,
+                    p_elec_init=carry_p_elec)
+            else:
+                dam_res = solve_individual_2stage(
+                    agents, sc['rt_price'], g_s, sc['prob'], H_DA, DT_DA, bat_soc_dam,
+                    l_min, opts.stoch_h2, p_elec_init=carry_p_elec,
+                    dam_u_per_step=opts.dam_u_per_step)
+        elif S:
             sc = fcp.dam_scenarios(d, agents, S, srng)
             g_s = sc['ren'].transpose(1, 0, 2)          # (N,S,24)
             if scenario == 'gne':
@@ -455,7 +474,7 @@ def _run(
                         0.0, H2_RTM_MARGIN * h2_dam_cum[t_k, i] - h2_acc[i])
 
             # RTM MIQP dispatch (u locked, δ free every step)
-            if S:
+            if S and opts.stoch_mode != 'da2':
                 sc = fcp.rt_scenarios(d, t, t, H_RT, agents, S, srng)
                 g_s = sc['ren'].transpose(1, 0, 2)      # (N,S,H)
                 if scenario == 'gne':
