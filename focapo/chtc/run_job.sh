@@ -4,6 +4,7 @@ set -e
 NAME=$1; WEEK=$2; shift 2
 tar -xzf bundle.tar.gz
 [ -f "$WEEK.tar.gz" ] && tar -xzf "$WEEK.tar.gz"
+[ -f "${WEEK}_v2.tar.gz" ] && tar -xzf "${WEEK}_v2.tar.gz"   # forecaster v2 models (job_xgb2.sub)
 export FOCAPO_DATA_DIR=$PWD/data/raw
 export MPLBACKEND=Agg
 # Full CHTC Gurobi license: only for jobs from job_gurobi.sub (they reserve a GUROBI
@@ -17,4 +18,4 @@ if [ "${FOCAPO_GUROBI_LIC:-0}" = 1 ]; then
 fi
 python focapo/run_experiment.py --start-date "$WEEK" "$@" --out out/$NAME
 tar -czf $NAME.tar.gz -C out $NAME
-rm -rf focapo data out bundle.tar.gz "$WEEK.tar.gz"
+rm -rf focapo data out bundle.tar.gz "$WEEK.tar.gz" "${WEEK}_v2.tar.gz"

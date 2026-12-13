@@ -19,3 +19,12 @@ for d in focapo/forecaster/models/*/; do
   COPYFILE_DISABLE=1 tar --no-xattrs -czf focapo/chtc/models/$w.tar.gz -C "$REPO" "focapo/forecaster/models/$w"
 done
 ls focapo/chtc/models | wc -l
+# forecaster v2 models, one tarball per week (used by job_xgb2.sub)
+if [ -d focapo/forecaster/models_v2 ]; then
+  mkdir -p focapo/chtc/models_v2
+  for d in focapo/forecaster/models_v2/*/; do
+    w=$(basename "$d")
+    COPYFILE_DISABLE=1 tar --no-xattrs -czf focapo/chtc/models_v2/${w}_v2.tar.gz -C "$REPO" "focapo/forecaster/models_v2/$w"
+  done
+  ls focapo/chtc/models_v2 | wc -l
+fi
