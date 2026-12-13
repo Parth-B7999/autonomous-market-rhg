@@ -4,7 +4,15 @@
 # plus --scenarios 10 --stoch-mode da2.  Resumable.  Run from focapo/.
 cd "$(dirname "$0")/.."
 O=results/stoch_da2; mkdir -p $O
-caffeinate -i bash -c '
-for w in 2024-04-15 2024-07-08 2024-10-14 2025-01-13 2025-06-23; do echo $w; done | xargs -P 5 -I{} bash -c "
-  [ -f '"$O"'/gne_da2_{}/financials.csv ] || python run_experiment.py --scenario gne --baseline fixed --commit-mode admm --forecaster xgb --tol-rt 1e-3 --tol-da 1e-3 --scenarios 10 --stoch-mode da2 --start-date {} --out '"$O"'/gne_da2_{} > '"$O"'/gne_da2_{}.log 2>&1; echo done {}"
-echo ALL-DONE'
+run() {
+  n=gne_da2_$1
+  [ -f $O/$n/financials.csv ] && { echo "skip $n"; return; }
+  python run_experiment.py --scenario gne --baseline fixed --commit-mode admm --forecaster xgb \
+    --tol-rt 1e-3 --tol-da 1e-3 --scenarios 10 --stoch-mode da2 --start-date $1 \
+    --out $O/$n > $O/$n.log 2>&1 && echo "done $n" || echo "FAIL $n"
+}
+caffeinate -i -w $$ &          # keep the Mac awake until this script exits
+pids=()
+for w in 2024-04-15 2024-07-08 2024-10-14 2025-01-13 2025-06-23; do run $w & pids+=($!); done
+wait "${pids[@]}"
+echo ALL-DONE
